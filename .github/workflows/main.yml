@@ -17,8 +17,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install websockets
       - run: python collect.py
         env:
-          AISSTREAM_API_KEY: ${{ secrets.AISSTREAM_API_KEY }}
+          DATALASTIC_API_KEY: ${{ secrets.DATALASTIC_API_KEY }}
           INGEST_KEY: ${{ secrets.INGEST_KEY }}
