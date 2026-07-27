@@ -1,4 +1,9 @@
 name: AIS Collector
+
+concurrency:
+  group: ais-collector
+  cancel-in-progress: false
+
 on:
   schedule:
     - cron: "*/10 * * * *"
