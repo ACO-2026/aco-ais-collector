@@ -11,7 +11,7 @@ BOXES = [
     [[30.8, 29.5], [31.5, 30.5]],   # Alexandria approaches
 ]
 
-async def collect(seconds=75):
+async def collect(seconds=240):
     ships = {}
     async with websockets.connect(
         "wss://stream.aisstream.io/v0/stream", ssl=ssl.create_default_context()
@@ -52,7 +52,7 @@ async def collect(seconds=75):
                 rec["type"] = sd["Type"]
             if sd.get("Destination"):
                 rec["dest"] = str(sd["Destination"]).strip()
-    return [v for v in ships.values() if v.get("name") and v.get("imo")]
+    return [v for v in ships.values() if v.get("name") and v.get("name")]
 
 def deliver(vessels):
     data = json.dumps({"vessels": vessels}).encode()
