@@ -1,89 +1,75 @@
-import asyncio, json, os, ssl, time, urllib.request
-import websockets
+import json, os, urllib.request, urllib.parse
 
-API_KEY = os.environ["AISSTREAM_API_KEY"]
+DL_KEY = os.environ["DATALASTIC_API_KEY"]
 INGEST_KEY = os.environ["INGEST_KEY"]
 DASHBOARD = "https://acoen-bunkering.pages.dev/api/ingest"
 
-BOXES = [
-    [[30.5, 32.0], [32.0, 33.0]],
-    [[29.5, 32.2], [31.5, 32.8]],
-    [[30.8, 29.5], [31.5, 30.5]],
+# Egyptian corridor: center points + radius
+AREAS = [
+    {"name": "Port Said",  "lat": 31.30, "lon": 32.35, "radius": 30},
+    {"name": "Suez",       "lat": 29.90, "lon": 32.55, "radius": 30},
+    {"name": "Alexandria", "lat": 31.25, "lon": 29.90, "radius": 30},
 ]
 
-async def listen_once(ships, seconds):
-    msgs = 0
-    async with websockets.connect(
-        "wss://stream.aisstream.io/v0/stream", ssl=ssl.create_default_context()
-    ) as ws:
-        await ws.send(json.dumps({
-            "APIKey": API_KEY,
-            "BoundingBoxes": BOXES,
-            "FilterMessageTypes": ["PositionReport", "ShipStaticData"],
-        }))
-        loop = asyncio.get_event_loop()
-        end = loop.time() + seconds
-        while loop.time() < end:
-            try:
-                raw = await asyncio.wait_for(ws.recv(), timeout=max(1, end - loop.time()))
-            except asyncio.TimeoutError:
-                break
-            except Exception as e:
-                print("socket closed early:", repr(e))
-                break
-            msgs += 1
-            try:
-                msg = json.loads(raw)
-            except Exception:
-                continue
-            if isinstance(msg, dict) and msg.get("error"):
-                print("AISStream says:", msg.get("error"))
-            meta = msg.get("MetaData") or {}
-            mmsi = str(meta.get("MMSI") or "")
-            if not mmsi:
-                continue
-            rec = ships.setdefault(mmsi, {"mmsi": mmsi})
-            name = (meta.get("ShipName") or "").strip()
-            if name:
-                rec["name"] = name
-            if meta.get("latitude"):
-                rec["lat"] = meta["latitude"]
-            if meta.get("longitude"):
-                rec["lon"] = meta["longitude"]
-            sd = (msg.get("Message") or {}).get("ShipStaticData") or {}
-            if sd.get("ImoNumber"):
-                rec["imo"] = str(sd["ImoNumber"])
-            if sd.get("Type"):
-                rec["type"] = sd["Type"]
-            if sd.get("Destination"):
-                rec["dest"] = str(sd["Destination"]).strip()
-    return msgs
+def fetch_area(area):
+    params = urllib.parse.urlencode({
+        "api-key": DL_KEY,
+        "lat": area["lat"],
+        "lon": area["lon"],
+        "radius": area["radius"],
+    })
+    url = "https://api.datalastic.com/api/v0/vessel_inarea?" + params
+    req = urllib.request.Request(url, headers={"user-agent": "ACO-collector/2.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            body = json.loads(r.read().decode())
+    except urllib.error.HTTPError as e:
+        print(f"{area['name']}: HTTP {e.code}:", e.read().decode()[:300])
+        return []
+    except Exception as e:
+        print(f"{area['name']}: failed:", repr(e))
+        return []
+    data = body.get("data") or {}
+    vessels = data.get("vessels") or data if isinstance(data, list) else data.get("vessels") or []
+    if not isinstance(vessels, list):
+        vessels = []
+    print(f"{area['name']}: {len(vessels)} vessels")
+    return vessels
 
-async def collect():
+def main():
     ships = {}
-    total_msgs = 0
-    for attempt in range(1, 4):
-        print(f"attempt {attempt} connecting to AISStream...")
-        try:
-            got = await listen_once(ships, 90)
-            total_msgs += got
-            print(f"attempt {attempt}: received {got} raw messages")
-            if got > 0 and len(ships) > 0:
-                break
-        except Exception as e:
-            print(f"attempt {attempt} failed:", repr(e))
-        time.sleep(5)
-    print(f"debug: total {total_msgs} raw messages, {len(ships)} unique ships")
-    return [v for v in ships.values() if v.get("name")]
+    for area in AREAS:
+        for v in fetch_area(area):
+            key = str(v.get("mmsi") or v.get("uuid") or v.get("imo") or "")
+            if not key:
+                continue
+            name = (v.get("name") or "").strip()
+            if not name:
+                continue
+            rec = ships.setdefault(key, {"mmsi": str(v.get("mmsi") or "")})
+            rec["name"] = name
+            if v.get("imo"):
+                rec["imo"] = str(v["imo"])
+            if v.get("lat"):
+                rec["lat"] = v["lat"]
+            if v.get("lon"):
+                rec["lon"] = v["lon"]
+            if v.get("type"):
+                rec["type"] = v["type"]
+            if v.get("destination"):
+                rec["dest"] = str(v["destination"]).strip()
+    result = list(ships.values())
+    print(f"collected {len(result)} unique vessels")
+    deliver(result)
 
 def deliver(vessels):
-    data = json.dumps({"vessels": vessels}).encode()
+    data = json.dumps({"vessels": vessels[:500]}).encode()
     req = urllib.request.Request(
         DASHBOARD, data=data, method="POST",
         headers={
             "content-type": "application/json",
             "x-ingest-key": INGEST_KEY,
-            "user-agent": "Mozilla/5.0 (compatible; ACO-collector/1.0)",
+            "user-agent": "Mozilla/5.0 (compatible; ACO-collector/2.0)",
         },
     )
     try:
@@ -94,6 +80,4 @@ def deliver(vessels):
         raise
 
 if __name__ == "__main__":
-    found = asyncio.run(collect())
-    print(f"collected {len(found)} vessels")
-    deliver(found)
+    main()
