@@ -18,7 +18,7 @@ def fetch_area(area):
         "lon": area["lon"],
         "radius": area["radius"],
     })
-    url = "https://api.datalastic.com/api/v0/vessel_inarea?" + params
+    url = "https://api.datalastic.com/api/v0/vessel_inradius?" + params
     req = urllib.request.Request(url, headers={"user-agent": "ACO-collector/2.0"})
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
