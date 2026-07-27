@@ -1,4 +1,4 @@
-import asyncio, json, os, ssl, urllib.request
+import asyncio, json, os, ssl, time, urllib.request
 import websockets
 
 API_KEY = os.environ["AISSTREAM_API_KEY"]
@@ -6,17 +6,16 @@ INGEST_KEY = os.environ["INGEST_KEY"]
 DASHBOARD = "https://acoen-bunkering.pages.dev/api/ingest"
 
 BOXES = [
-    [[30.5, 32.0], [32.0, 33.0]],   # Port Said / canal north
-    [[29.5, 32.2], [31.5, 32.8]],   # Suez canal south + anchorage
-    [[30.8, 29.5], [31.5, 30.5]],   # Alexandria approaches
+    [[30.5, 32.0], [32.0, 33.0]],
+    [[29.5, 32.2], [31.5, 32.8]],
+    [[30.8, 29.5], [31.5, 30.5]],
 ]
 
-async def collect(seconds=240):
-    ships = {}
+async def listen_once(ships, seconds):
+    msgs = 0
     async with websockets.connect(
         "wss://stream.aisstream.io/v0/stream", ssl=ssl.create_default_context()
     ) as ws:
-        # subscription must be sent within 3 seconds
         await ws.send(json.dumps({
             "APIKey": API_KEY,
             "BoundingBoxes": BOXES,
@@ -29,10 +28,16 @@ async def collect(seconds=240):
                 raw = await asyncio.wait_for(ws.recv(), timeout=max(1, end - loop.time()))
             except asyncio.TimeoutError:
                 break
+            except Exception as e:
+                print("socket closed early:", repr(e))
+                break
+            msgs += 1
             try:
                 msg = json.loads(raw)
             except Exception:
                 continue
+            if isinstance(msg, dict) and msg.get("error"):
+                print("AISStream says:", msg.get("error"))
             meta = msg.get("MetaData") or {}
             mmsi = str(meta.get("MMSI") or "")
             if not mmsi:
@@ -52,7 +57,24 @@ async def collect(seconds=240):
                 rec["type"] = sd["Type"]
             if sd.get("Destination"):
                 rec["dest"] = str(sd["Destination"]).strip()
-    return [v for v in ships.values() if v.get("name") and v.get("name")]
+    return msgs
+
+async def collect():
+    ships = {}
+    total_msgs = 0
+    for attempt in range(1, 4):
+        print(f"attempt {attempt} connecting to AISStream...")
+        try:
+            got = await listen_once(ships, 90)
+            total_msgs += got
+            print(f"attempt {attempt}: received {got} raw messages")
+            if got > 0 and len(ships) > 0:
+                break
+        except Exception as e:
+            print(f"attempt {attempt} failed:", repr(e))
+        time.sleep(5)
+    print(f"debug: total {total_msgs} raw messages, {len(ships)} unique ships")
+    return [v for v in ships.values() if v.get("name")]
 
 def deliver(vessels):
     data = json.dumps({"vessels": vessels}).encode()
@@ -73,5 +95,5 @@ def deliver(vessels):
 
 if __name__ == "__main__":
     found = asyncio.run(collect())
-    print(f"collected {len(found)} vessels with name+IMO")
+    print(f"collected {len(found)} vessels")
     deliver(found)
