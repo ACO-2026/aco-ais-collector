@@ -58,10 +58,18 @@ def deliver(vessels):
     data = json.dumps({"vessels": vessels}).encode()
     req = urllib.request.Request(
         DASHBOARD, data=data, method="POST",
-        headers={"content-type": "application/json", "x-ingest-key": INGEST_KEY},
+        headers={
+            "content-type": "application/json",
+            "x-ingest-key": INGEST_KEY,
+            "user-agent": "Mozilla/5.0 (compatible; ACO-collector/1.0)",
+        },
     )
-    with urllib.request.urlopen(req, timeout=30) as r:
-        print("dashboard reply:", r.read().decode())
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            print("dashboard reply:", r.read().decode())
+    except urllib.error.HTTPError as e:
+        print("HTTP", e.code, "refusal body:", e.read().decode()[:600])
+        raise
 
 if __name__ == "__main__":
     found = asyncio.run(collect())
