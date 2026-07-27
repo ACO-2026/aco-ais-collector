@@ -1,0 +1,69 @@
+import asyncio, json, os, ssl, urllib.request
+import websockets
+
+API_KEY = os.environ["AISSTREAM_API_KEY"]
+INGEST_KEY = os.environ["INGEST_KEY"]
+DASHBOARD = "https://acoen-bunkering.pages.dev/api/ingest"
+
+BOXES = [
+    [[30.5, 32.0], [32.0, 33.0]],   # Port Said / canal north
+    [[29.5, 32.2], [31.5, 32.8]],   # Suez canal south + anchorage
+    [[30.8, 29.5], [31.5, 30.5]],   # Alexandria approaches
+]
+
+async def collect(seconds=75):
+    ships = {}
+    async with websockets.connect(
+        "wss://stream.aisstream.io/v0/stream", ssl=ssl.create_default_context()
+    ) as ws:
+        # subscription must be sent within 3 seconds
+        await ws.send(json.dumps({
+            "APIKey": API_KEY,
+            "BoundingBoxes": BOXES,
+            "FilterMessageTypes": ["PositionReport", "ShipStaticData"],
+        }))
+        loop = asyncio.get_event_loop()
+        end = loop.time() + seconds
+        while loop.time() < end:
+            try:
+                raw = await asyncio.wait_for(ws.recv(), timeout=max(1, end - loop.time()))
+            except asyncio.TimeoutError:
+                break
+            try:
+                msg = json.loads(raw)
+            except Exception:
+                continue
+            meta = msg.get("MetaData") or {}
+            mmsi = str(meta.get("MMSI") or "")
+            if not mmsi:
+                continue
+            rec = ships.setdefault(mmsi, {"mmsi": mmsi})
+            name = (meta.get("ShipName") or "").strip()
+            if name:
+                rec["name"] = name
+            if meta.get("latitude"):
+                rec["lat"] = meta["latitude"]
+            if meta.get("longitude"):
+                rec["lon"] = meta["longitude"]
+            sd = (msg.get("Message") or {}).get("ShipStaticData") or {}
+            if sd.get("ImoNumber"):
+                rec["imo"] = str(sd["ImoNumber"])
+            if sd.get("Type"):
+                rec["type"] = sd["Type"]
+            if sd.get("Destination"):
+                rec["dest"] = str(sd["Destination"]).strip()
+    return [v for v in ships.values() if v.get("name") and v.get("imo")]
+
+def deliver(vessels):
+    data = json.dumps({"vessels": vessels}).encode()
+    req = urllib.request.Request(
+        DASHBOARD, data=data, method="POST",
+        headers={"content-type": "application/json", "x-ingest-key": INGEST_KEY},
+    )
+    with urllib.request.urlopen(req, timeout=30) as r:
+        print("dashboard reply:", r.read().decode())
+
+if __name__ == "__main__":
+    found = asyncio.run(collect())
+    print(f"collected {len(found)} vessels with name+IMO")
+    deliver(found)
