@@ -55,7 +55,7 @@ def main():
             if v.get("lon"):
                 rec["lon"] = v["lon"]
             if v.get("type"):
-                rec["type"] = v["type"]
+                rec["type"] = v["type-specific"]
             if v.get("destination"):
                 rec["dest"] = str(v["destination"]).strip()
     result = list(ships.values())
